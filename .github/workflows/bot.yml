@@ -1,0 +1,59 @@
+name: RSI bot
+
+on:
+  schedule:
+    - cron: "17 3 * * 1-5"    # 08:47 India time, Mon-Fri  -> morning session
+    - cron: "22 6 * * 1-5"    # 11:52 India time, Mon-Fri  -> afternoon session
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "test = send a Telegram test message"
+        type: choice
+        default: test
+        options: [test, morning, afternoon]
+
+env:
+  TZ: Asia/Kolkata
+  TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+  TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+
+jobs:
+  test:
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'test'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: python -u divergence_alert_bot.py --test
+
+  bot:
+    if: github.event_name == 'schedule' || inputs.mode != 'test'
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: stocks
+            args: --tf 15m --stocks-only
+          - name: indices
+            args: --tf 5m --indices-only
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Pick session
+        run: |
+          if [ "${{ github.event.schedule }}" = "17 3 * * 1-5" ] || [ "${{ inputs.mode }}" = "morning" ]; then
+            echo "SESSION=--start 09:15 --until 12:25" >> "$GITHUB_ENV"
+          else
+            echo "SESSION=--start 12:25 --until 15:31" >> "$GITHUB_ENV"
+          fi
+      - name: Run bot
+        run: python -u intraday_divergence_bot.py ${{ matrix.args }} $SESSION
